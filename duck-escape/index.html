@@ -189,10 +189,12 @@
     var box = document.getElementById('loadHelp');
     var msg = document.getElementById('loadHelpText');
     msg.innerHTML = (location.protocol === 'file:')
-      ? 'ファイルを直接ひらくと、ブラウザの決まりでゲームの部品(JavaScriptモジュール)を読み込めません。<br><br>' +
-        'かんたんな方法: このフォルダで<br><b>python3 -m http.server 8000</b><br>を実行し、' +
-        '<b>http://localhost:8000</b> をひらいてください。<br><br>公開ページ(https://…)からならそのまま遊べます。'
-      : 'ゲームの読み込みに失敗しました。ページを再読み込みするか、新しいブラウザ(Chrome / Edge / Safari)でお試しください。';
+      ? '同じフォルダにある <b>standalone.html</b> をひらいてください。<br>' +
+        'ゲーム一式が1つのファイルに入っているので、<b>ダブルクリックするだけ</b>で遊べます。<br><br>' +
+        '(この index.html を直接ひらくと、ブラウザの決まりでゲームの部品を読み込めません)<br><br>' +
+        'つくり直すときは、このフォルダで <b>python3 -m http.server 8000</b> を実行して ' +
+        '<b>http://localhost:8000</b> をひらいてください。'
+      : 'ゲームの読み込みに失敗しました。ページを再読み込みするか、新しいブラウザ(Chrome / Edge / Firefox / Safari)でお試しください。';
     box.classList.remove('hidden');
     document.getElementById('titleScreen').classList.add('hidden');
   }, 2500);

@@ -12,10 +12,32 @@ export function createInput(canvas, ui) {
     dashEdge: false,
     swapEdge: false,
     pauseEdge: false,
-    isTouch: matchMedia('(hover: none)').matches || 'ontouchstart' in window,
+    // 「タッチ操作で遊んでいるか」。最初は端末から推測し、
+    // 実際に指で触られたら true、マウス/キーボードが使われたら false に切り替える。
+    // (タッチ対応のWindowsノートでも、マウスで遊べばPC用の画面になる)
+    isTouch: matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches,
     pointerLocked: false,
     enabled: false,
   };
+
+  let onModeChange = null;
+  let lastTouchAt = 0;
+
+  /** 操作方法が変わったら画面(スティック表示など)を作り直してもらう */
+  function setTouchMode(v) {
+    if (state.isTouch === v) return;
+    state.isTouch = v;
+    if (!v) resetStick();
+    if (onModeChange) onModeChange(v);
+  }
+
+  // 指で触られたらタッチ操作、マウス/キーが使われたらPC操作とみなす。
+  // (タッチの直後はブラウザが互換用のマウスイベントを出すので少し待つ)
+  addEventListener('touchstart', () => { lastTouchAt = Date.now(); setTouchMode(true); }, { capture: true, passive: true });
+  addEventListener('mousedown', () => { if (Date.now() - lastTouchAt > 800) setTouchMode(false); }, true);
+  addEventListener('mousemove', (e) => {
+    if ((e.movementX || e.movementY) && Date.now() - lastTouchAt > 800) setTouchMode(false);
+  }, true);
 
   /* ---------------- キーボード ---------------- */
   const KEYMAP = {
@@ -25,6 +47,7 @@ export function createInput(canvas, ui) {
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
+    if (KEYMAP[e.code] || e.code === 'Space' || e.code === 'ShiftLeft') setTouchMode(false);
     keys.add(e.code);
     if (e.code === 'Space') { state.fire = true; e.preventDefault(); }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') state.dashEdge = true;
@@ -42,11 +65,12 @@ export function createInput(canvas, ui) {
 
   /* ---------------- マウス(視点と射撃) ---------------- */
   let mouseHeld = false;
+  let pointerLockAllowed = true;
 
   canvas.addEventListener('mousedown', (e) => {
     if (!state.enabled) return;
     if (e.button === 0) { state.fire = true; mouseHeld = true; }
-    if (!state.isTouch && !state.pointerLocked && canvas.requestPointerLock) {
+    if (pointerLockAllowed && !state.isTouch && !state.pointerLocked && canvas.requestPointerLock) {
       const r = canvas.requestPointerLock();
       if (r && typeof r.catch === 'function') r.catch(() => {});
     }
@@ -177,6 +201,15 @@ export function createInput(canvas, ui) {
       state.pickWeapon = undefined;
       return e;
     },
+    /** 操作方法が変わったときに呼んでもらうコールバック */
+    set onModeChange(fn) { onModeChange = fn; },
+
+    /** 「おまかせ」操作ではマウスを画面に固定しない */
+    setPointerLock(allowed) {
+      pointerLockAllowed = allowed;
+      if (!allowed && document.pointerLockElement) document.exitPointerLock();
+    },
+
     setEnabled(v) {
       state.enabled = v;
       if (!v) {

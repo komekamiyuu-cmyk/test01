@@ -29,6 +29,16 @@ import {
 } from './config.js';
 
 const BEST_KEY = { duck: 'duck-escape-best', oni: 'duck-escape-best-oni' };
+
+/**
+ * ハイスコアの保存先。
+ * ファイルを直接ひらいたときの Firefox など、localStorage が使えない環境でも
+ * ゲームが止まらないように、読み書きを包んでおく。
+ */
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* 保存できなくても遊べる */ } },
+};
 const canvas = document.getElementById('view');
 
 /* ---------------- 3Dの土台 ---------------- */
@@ -87,14 +97,30 @@ const G = {
   onis: [],                   // AIの鬼
   enemies: [],                // あなたの攻撃が当たる相手
   spawnTimer: 0,
-  best: { duck: Number(localStorage.getItem(BEST_KEY.duck) || 0), oni: Number(localStorage.getItem(BEST_KEY.oni) || 0) },
+  best: { duck: Number(store.get(BEST_KEY.duck) || 0), oni: Number(store.get(BEST_KEY.oni) || 0) },
   camYaw: Math.PI,
   camPitch: CAMERA.pitch,
   camDist: null,
   shake: 0,
+  screen: 'title',
 };
 
 const ctrl = () => CONTROLS[G.control];
+
+/** いま出している画面を覚えておく(操作方法が変わったら出しなおす) */
+function showScreen(name) {
+  G.screen = name;
+  hud.showScreen(name, input.state.isTouch);
+}
+
+/** マウス/キーボード ⇔ タッチ の切り替わりに画面を合わせる */
+function applyInputMode() {
+  document.body.classList.toggle('touch', input.state.isTouch);
+  hud.showScreen(G.screen, input.state.isTouch);
+  hud.setAutoMode(ctrl().autoFire, input.state.isTouch);
+  input.setPointerLock(!ctrl().autoFire);
+  updateRotateHint();
+}
 const me = () => (G.side === 'duck' ? duckPlayer : oniPlayer);
 
 hud.setBest(G.best[G.side]);
@@ -318,8 +344,9 @@ function startGame() {
   else startOniRound(1);
 
   hud.setHp(worldRef.player.hp, worldRef.player.maxHp || PLAYER.maxHp);
-  hud.showScreen('game', input.state.isTouch);
+  showScreen('game');
   hud.setAutoMode(c.autoFire, input.state.isTouch);
+  input.setPointerLock(!c.autoFire);
   input.setEnabled(true);
   audio.startBgm();
   enterImmersive();
@@ -356,12 +383,12 @@ function endGame(win) {
   const score = Math.round(G.score);
   if (score > G.best[G.side]) {
     G.best[G.side] = score;
-    localStorage.setItem(BEST_KEY[G.side], String(score));
+    store.set(BEST_KEY[G.side], String(score));
     detail += '<br>🏆 ハイスコア更新!';
   }
   hud.setBest(G.best[G.side]);
   hud.showResult(win, score, G.best[G.side], detail, titles);
-  hud.showScreen('result', input.state.isTouch);
+  showScreen('result');
 }
 
 /* ---------------- スマホ向け(全画面・横向き・スリープ防止) ---------------- */
@@ -674,7 +701,7 @@ function pause() {
   audio.stopBgm();
   releaseAwake();
   updateRotateHint();
-  hud.showScreen('pause', input.state.isTouch);
+  showScreen('pause');
 }
 
 function resume() {
@@ -685,7 +712,7 @@ function resume() {
   audio.startBgm();
   keepAwake();
   updateRotateHint();
-  hud.showScreen('game', input.state.isTouch);
+  showScreen('game');
 }
 
 function toTitle() {
@@ -703,7 +730,7 @@ function toTitle() {
   input.setEnabled(false);
   audio.stopBgm();
   hud.setBest(G.best[G.side]);
-  hud.showScreen('title', input.state.isTouch);
+  showScreen('title');
 }
 
 /* ---------------- ボタンの配線 ---------------- */
@@ -738,8 +765,9 @@ addEventListener('resize', updateRotateHint);
 addEventListener('contextmenu', (e) => { if (G.mode === 'playing') e.preventDefault(); });
 
 oniPlayer.model.root.visible = oniPlayer.model.shadow.visible = false;
-if (input.state.isTouch) document.body.classList.add('touch');
-hud.showScreen('title', input.state.isTouch);
+input.onModeChange = applyInputMode;
+document.body.classList.toggle('touch', input.state.isTouch);
+showScreen('title');
 duckPlayer.reset();
 window.__duckEscapeReady = true;   // 読み込みチェック用(index.html が見ている)
 requestAnimationFrame(frame);

@@ -509,10 +509,12 @@ body.touch .weapon-ammo { font-size: 15px; }
     var box = document.getElementById('loadHelp');
     var msg = document.getElementById('loadHelpText');
     msg.innerHTML = (location.protocol === 'file:')
-      ? 'ファイルを直接ひらくと、ブラウザの決まりでゲームの部品(JavaScriptモジュール)を読み込めません。<br><br>' +
-        'かんたんな方法: このフォルダで<br><b>python3 -m http.server 8000</b><br>を実行し、' +
-        '<b>http://localhost:8000</b> をひらいてください。<br><br>公開ページ(https://…)からならそのまま遊べます。'
-      : 'ゲームの読み込みに失敗しました。ページを再読み込みするか、新しいブラウザ(Chrome / Edge / Safari)でお試しください。';
+      ? '同じフォルダにある <b>standalone.html</b> をひらいてください。<br>' +
+        'ゲーム一式が1つのファイルに入っているので、<b>ダブルクリックするだけ</b>で遊べます。<br><br>' +
+        '(この index.html を直接ひらくと、ブラウザの決まりでゲームの部品を読み込めません)<br><br>' +
+        'つくり直すときは、このフォルダで <b>python3 -m http.server 8000</b> を実行して ' +
+        '<b>http://localhost:8000</b> をひらいてください。'
+      : 'ゲームの読み込みに失敗しました。ページを再読み込みするか、新しいブラウザ(Chrome / Edge / Firefox / Safari)でお試しください。';
     box.classList.remove('hidden');
     document.getElementById('titleScreen').classList.add('hidden');
   }, 2500);
@@ -2328,10 +2330,32 @@ __mod['game/input.js'] = (function () {
       dashEdge: false,
       swapEdge: false,
       pauseEdge: false,
-      isTouch: matchMedia('(hover: none)').matches || 'ontouchstart' in window,
+      // 「タッチ操作で遊んでいるか」。最初は端末から推測し、
+      // 実際に指で触られたら true、マウス/キーボードが使われたら false に切り替える。
+      // (タッチ対応のWindowsノートでも、マウスで遊べばPC用の画面になる)
+      isTouch: matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches,
       pointerLocked: false,
       enabled: false,
     };
+  
+    let onModeChange = null;
+    let lastTouchAt = 0;
+  
+    /** 操作方法が変わったら画面(スティック表示など)を作り直してもらう */
+    function setTouchMode(v) {
+      if (state.isTouch === v) return;
+      state.isTouch = v;
+      if (!v) resetStick();
+      if (onModeChange) onModeChange(v);
+    }
+  
+    // 指で触られたらタッチ操作、マウス/キーが使われたらPC操作とみなす。
+    // (タッチの直後はブラウザが互換用のマウスイベントを出すので少し待つ)
+    addEventListener('touchstart', () => { lastTouchAt = Date.now(); setTouchMode(true); }, { capture: true, passive: true });
+    addEventListener('mousedown', () => { if (Date.now() - lastTouchAt > 800) setTouchMode(false); }, true);
+    addEventListener('mousemove', (e) => {
+      if ((e.movementX || e.movementY) && Date.now() - lastTouchAt > 800) setTouchMode(false);
+    }, true);
   
     /* ---------------- キーボード ---------------- */
     const KEYMAP = {
@@ -2341,6 +2365,7 @@ __mod['game/input.js'] = (function () {
   
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      if (KEYMAP[e.code] || e.code === 'Space' || e.code === 'ShiftLeft') setTouchMode(false);
       keys.add(e.code);
       if (e.code === 'Space') { state.fire = true; e.preventDefault(); }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') state.dashEdge = true;
@@ -2358,11 +2383,12 @@ __mod['game/input.js'] = (function () {
   
     /* ---------------- マウス(視点と射撃) ---------------- */
     let mouseHeld = false;
+    let pointerLockAllowed = true;
   
     canvas.addEventListener('mousedown', (e) => {
       if (!state.enabled) return;
       if (e.button === 0) { state.fire = true; mouseHeld = true; }
-      if (!state.isTouch && !state.pointerLocked && canvas.requestPointerLock) {
+      if (pointerLockAllowed && !state.isTouch && !state.pointerLocked && canvas.requestPointerLock) {
         const r = canvas.requestPointerLock();
         if (r && typeof r.catch === 'function') r.catch(() => {});
       }
@@ -2493,6 +2519,15 @@ __mod['game/input.js'] = (function () {
         state.pickWeapon = undefined;
         return e;
       },
+      /** 操作方法が変わったときに呼んでもらうコールバック */
+      set onModeChange(fn) { onModeChange = fn; },
+  
+      /** 「おまかせ」操作ではマウスを画面に固定しない */
+      setPointerLock(allowed) {
+        pointerLockAllowed = allowed;
+        if (!allowed && document.pointerLockElement) document.exitPointerLock();
+      },
+  
       setEnabled(v) {
         state.enabled = v;
         if (!v) {
@@ -3799,6 +3834,16 @@ __mod['main.js'] = (function () {
   const { ARENA, CAMERA, CONTROLS, DIFFICULTY, ONI, ONI_MODE, ONI_PLAYER, PICKUPS, PLAYER, ROUNDS, SCORE, roundScale } = __mod['config.js'];
   
   const BEST_KEY = { duck: 'duck-escape-best', oni: 'duck-escape-best-oni' };
+  
+  /**
+   * ハイスコアの保存先。
+   * ファイルを直接ひらいたときの Firefox など、localStorage が使えない環境でも
+   * ゲームが止まらないように、読み書きを包んでおく。
+   */
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* 保存できなくても遊べる */ } },
+  };
   const canvas = document.getElementById('view');
   
   /* ---------------- 3Dの土台 ---------------- */
@@ -3857,14 +3902,30 @@ __mod['main.js'] = (function () {
     onis: [],                   // AIの鬼
     enemies: [],                // あなたの攻撃が当たる相手
     spawnTimer: 0,
-    best: { duck: Number(localStorage.getItem(BEST_KEY.duck) || 0), oni: Number(localStorage.getItem(BEST_KEY.oni) || 0) },
+    best: { duck: Number(store.get(BEST_KEY.duck) || 0), oni: Number(store.get(BEST_KEY.oni) || 0) },
     camYaw: Math.PI,
     camPitch: CAMERA.pitch,
     camDist: null,
     shake: 0,
+    screen: 'title',
   };
   
   const ctrl = () => CONTROLS[G.control];
+  
+  /** いま出している画面を覚えておく(操作方法が変わったら出しなおす) */
+  function showScreen(name) {
+    G.screen = name;
+    hud.showScreen(name, input.state.isTouch);
+  }
+  
+  /** マウス/キーボード ⇔ タッチ の切り替わりに画面を合わせる */
+  function applyInputMode() {
+    document.body.classList.toggle('touch', input.state.isTouch);
+    hud.showScreen(G.screen, input.state.isTouch);
+    hud.setAutoMode(ctrl().autoFire, input.state.isTouch);
+    input.setPointerLock(!ctrl().autoFire);
+    updateRotateHint();
+  }
   const me = () => (G.side === 'duck' ? duckPlayer : oniPlayer);
   
   hud.setBest(G.best[G.side]);
@@ -4088,8 +4149,9 @@ __mod['main.js'] = (function () {
     else startOniRound(1);
   
     hud.setHp(worldRef.player.hp, worldRef.player.maxHp || PLAYER.maxHp);
-    hud.showScreen('game', input.state.isTouch);
+    showScreen('game');
     hud.setAutoMode(c.autoFire, input.state.isTouch);
+    input.setPointerLock(!c.autoFire);
     input.setEnabled(true);
     audio.startBgm();
     enterImmersive();
@@ -4126,12 +4188,12 @@ __mod['main.js'] = (function () {
     const score = Math.round(G.score);
     if (score > G.best[G.side]) {
       G.best[G.side] = score;
-      localStorage.setItem(BEST_KEY[G.side], String(score));
+      store.set(BEST_KEY[G.side], String(score));
       detail += '<br>🏆 ハイスコア更新!';
     }
     hud.setBest(G.best[G.side]);
     hud.showResult(win, score, G.best[G.side], detail, titles);
-    hud.showScreen('result', input.state.isTouch);
+    showScreen('result');
   }
   
   /* ---------------- スマホ向け(全画面・横向き・スリープ防止) ---------------- */
@@ -4444,7 +4506,7 @@ __mod['main.js'] = (function () {
     audio.stopBgm();
     releaseAwake();
     updateRotateHint();
-    hud.showScreen('pause', input.state.isTouch);
+    showScreen('pause');
   }
   
   function resume() {
@@ -4455,7 +4517,7 @@ __mod['main.js'] = (function () {
     audio.startBgm();
     keepAwake();
     updateRotateHint();
-    hud.showScreen('game', input.state.isTouch);
+    showScreen('game');
   }
   
   function toTitle() {
@@ -4473,7 +4535,7 @@ __mod['main.js'] = (function () {
     input.setEnabled(false);
     audio.stopBgm();
     hud.setBest(G.best[G.side]);
-    hud.showScreen('title', input.state.isTouch);
+    showScreen('title');
   }
   
   /* ---------------- ボタンの配線 ---------------- */
@@ -4508,8 +4570,9 @@ __mod['main.js'] = (function () {
   addEventListener('contextmenu', (e) => { if (G.mode === 'playing') e.preventDefault(); });
   
   oniPlayer.model.root.visible = oniPlayer.model.shadow.visible = false;
-  if (input.state.isTouch) document.body.classList.add('touch');
-  hud.showScreen('title', input.state.isTouch);
+  input.onModeChange = applyInputMode;
+  document.body.classList.toggle('touch', input.state.isTouch);
+  showScreen('title');
   duckPlayer.reset();
   window.__duckEscapeReady = true;   // 読み込みチェック用(index.html が見ている)
   requestAnimationFrame(frame);
